@@ -91,7 +91,8 @@ def render(person: str, card_pool: list[dict]) -> None:
         st.rerun()
 
     st.divider()
-    if st.button("Save ranking", type="primary"):
+    col_save, col_clear = st.columns([1, 1])
+    if col_save.button("Save ranking", type="primary"):
         ordered_cards = [id_to_card[cid] for cid in st.session_state.ranking_order]
         db.save_ranking(person, ordered_cards)
         # The sidebar's "Existing name" list is built from db.list_people() at the
@@ -99,4 +100,9 @@ def render(person: str, card_pool: list[dict]) -> None:
         # same run it's already stale. st.toast() survives one rerun, so the
         # confirmation is still visible after st.rerun() refreshes the sidebar.
         st.toast(f"Saved ranking for {person} ({len(ordered_cards)} of {len(card_pool)} cards ranked).")
+        st.rerun()
+
+    if col_clear.button("Clear ranking"):
+        st.session_state.ranking_order = []
+        st.toast("Cleared ranking. Click 'Save ranking' to persist the empty ranking.")
         st.rerun()
