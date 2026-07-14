@@ -5,7 +5,7 @@ from __future__ import annotations
 import requests
 import streamlit as st
 
-SET_CODE = "msh"
+SET_CODES = ("msh", "mar")  # main set + Marvel Universe bonus sheet found in MSH boosters
 SEARCH_URL = "https://api.scryfall.com/cards/search"
 HEADERS = {"User-Agent": "P1P1-Ranking-App/1.0", "Accept": "*/*"}
 
@@ -34,9 +34,7 @@ def _trim(card: dict) -> dict:
     }
 
 
-@st.cache_data(ttl=86400, show_spinner="Fetching Marvel Super Heroes card pool from Scryfall...")
-def fetch_set_cards(set_code: str = SET_CODE) -> list[dict]:
-    """Return all cards in the given set, sorted by collector number."""
+def _fetch_one_set(set_code: str) -> list[dict]:
     cards: list[dict] = []
     url = SEARCH_URL
     params = {"q": f"set:{set_code}", "unique": "cards", "order": "set"}
@@ -48,6 +46,20 @@ def fetch_set_cards(set_code: str = SET_CODE) -> list[dict]:
         cards.extend(_trim(c) for c in data.get("data", []))
         url = data.get("next_page") if data.get("has_more") else None
         params = None  # next_page already includes query params
+
+    return cards
+
+
+@st.cache_data(ttl=86400, show_spinner="Fetching Marvel Super Heroes card pool from Scryfall...")
+def fetch_set_cards(set_codes: tuple[str, ...] = SET_CODES) -> list[dict]:
+    """Return all cards across the given sets, deduped by id and sorted by collector number."""
+    cards: list[dict] = []
+    seen_ids: set[str] = set()
+    for set_code in set_codes:
+        for card in _fetch_one_set(set_code):
+            if card["id"] not in seen_ids:
+                seen_ids.add(card["id"])
+                cards.append(card)
 
     def sort_key(c: dict):
         num = "".join(ch for ch in c["collector_number"] if ch.isdigit())

@@ -20,7 +20,7 @@ with st.sidebar:
         person = st.text_input("Enter your name").strip()
     else:
         person = choice
-    st.caption(f"{len(card_pool)} cards loaded from set MSH.")
+    st.caption(f"{len(card_pool)} cards loaded from Marvel Super Heroes + bonus sheet.")
 
 if not person:
     st.info("Enter your name in the sidebar to start ranking cards.")
