@@ -39,7 +39,7 @@ def fetch_set_cards(set_code: str = SET_CODE) -> list[dict]:
     """Return all cards in the given set, sorted by collector number."""
     cards: list[dict] = []
     url = SEARCH_URL
-    params = {"q": f"set:{set_code}", "unique": "prints", "order": "set"}
+    params = {"q": f"set:{set_code}", "unique": "cards", "order": "set"}
 
     while url:
         resp = requests.get(url, params=params, headers=HEADERS, timeout=30)
