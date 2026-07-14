@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
+<style>
+  html, body { margin: 0; padding: 0; font-family: "Source Sans Pro", -apple-system, sans-serif; }
+  #wrap { display: flex; gap: 16px; align-items: flex-start; }
+  .col { flex: 1; min-width: 0; }
+  .box-title { font-size: 13px; font-weight: 600; opacity: 0.75; margin-bottom: 6px; }
+  .sortable-list {
+    max-height: 520px;
+    min-height: 520px;
+    overflow-y: auto;
+    padding: 10px;
+    border-radius: 8px;
+  }
+  #pool { display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; border: 1px dashed rgba(128,128,128,0.5); }
+  #ranked { display: flex; flex-direction: column; gap: 7px; border: 2px solid rgba(128,128,128,0.35); }
+
+  .card-row {
+    display: flex;
+    align-items: center;
+    border: 1px solid rgba(128,128,128,0.35);
+    background: var(--row-bg, #262730);
+    color: var(--row-fg, #fafafa);
+    cursor: grab;
+    position: relative;
+    user-select: none;
+  }
+  .card-row:active { cursor: grabbing; }
+  .card-row.sortable-ghost { opacity: 0.25; }
+  .card-row.sortable-chosen { border-color: #ff4b4b; }
+
+  #pool .card-row { padding: 6px 12px; border-radius: 14px; font-size: 13px; }
+  #pool .card-row .rank { display: none; }
+  #ranked .card-row { padding: 10px 14px; border-radius: 6px; font-size: 14px; min-height: 20px; }
+  #ranked .card-row .rank { opacity: 0.55; margin-right: 10px; min-width: 2.2em; display: inline-block; text-align: right; }
+
+  #floating-preview {
+    display: none;
+    position: fixed;
+    z-index: 99999;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+    border-radius: 10px;
+    pointer-events: none;
+  }
+  #floating-preview img { width: 240px; border-radius: 10px; display: block; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div class="col">
+    <div class="box-title">Unranked pool</div>
+    <div id="pool" class="sortable-list"></div>
+  </div>
+  <div class="col">
+    <div class="box-title">Your ranking</div>
+    <div id="ranked" class="sortable-list"></div>
+  </div>
+</div>
+<div id="floating-preview"><img id="floating-preview-img" alt=""></div>
+<script>
+let poolSortable = null;
+let rankedSortable = null;
+
+function postToStreamlit(payload) {
+  window.parent.postMessage(Object.assign({ isStreamlitMessage: true }, payload), "*");
+}
+
+function setFrameHeight() {
+  postToStreamlit({ type: "streamlit:setFrameHeight", height: document.getElementById("wrap").offsetHeight + 20 });
+}
+
+let lastPoolIds = null;
+let lastRankedIds = null;
+
+function idsOf(el) {
+  return Array.from(el.children).map((c) => c.dataset.id);
+}
+
+// After any drop, immediately record what the DOM now looks like as the
+// "known" state. When Streamlit's rerun echoes these same args back to us a
+// moment later, render() sees no actual difference and leaves the DOM alone
+// instead of tearing it down and rebuilding - that round trip's latency was
+// what made drops feel like they weren't appearing instantly.
+function renumberRanked() {
+  const rankedEl = document.getElementById("ranked");
+  Array.from(rankedEl.children).forEach((row, idx) => {
+    const rankSpan = row.querySelector(".rank");
+    if (rankSpan) rankSpan.textContent = (idx + 1) + ".";
+  });
+}
+
+function afterDrop() {
+  isDragging = false;
+  const poolEl = document.getElementById("pool");
+  const rankedEl = document.getElementById("ranked");
+  renumberRanked();
+  lastPoolIds = idsOf(poolEl);
+  lastRankedIds = idsOf(rankedEl);
+  postToStreamlit({ type: "streamlit:setComponentValue", value: lastRankedIds });
+}
+
+// Both boxes scroll (overflow-y: auto), which clips absolutely-positioned
+// children on both axes per the CSS spec - a per-row preview positioned next to
+// a full-width ranked row always fell outside the scroll container and got
+// clipped. A single preview element fixed to the viewport, positioned via JS
+// from the hovered row's actual bounding box, works regardless of which box or
+// scroll position it's hovered in.
+const floatingPreview = document.getElementById("floating-preview");
+const floatingPreviewImg = document.getElementById("floating-preview-img");
+let isDragging = false;
+
+// Positioned above/below the row (never left/right) so it can't stray
+// sideways into the neighbouring pool/ranked column - the two boxes sit right
+// next to each other with barely a gap, and any horizontal offset landed on
+// top of the other box's contents.
+function showPreview(row, imageUrl) {
+  if (isDragging) return;
+  if (floatingPreviewImg.src !== imageUrl) {
+    floatingPreviewImg.src = imageUrl;
+  }
+  floatingPreview.style.display = "block";
+
+  const rect = row.getBoundingClientRect();
+  const previewWidth = 240;
+  const previewHeight = 335;
+  const margin = 12;
+
+  let left = rect.left + rect.width / 2 - previewWidth / 2;
+  left = Math.max(4, Math.min(left, window.innerWidth - previewWidth - 4));
+
+  let top = rect.top - previewHeight - margin;
+  if (top < 4) {
+    top = rect.bottom + margin;
+  }
+  top = Math.max(4, Math.min(top, window.innerHeight - previewHeight - 4));
+
+  floatingPreview.style.left = left + "px";
+  floatingPreview.style.top = top + "px";
+}
+
+function hidePreview() {
+  floatingPreview.style.display = "none";
+}
+
+function makeRow(item, rankLabel) {
+  const row = document.createElement("div");
+  row.className = "card-row";
+  row.dataset.id = item.id;
+
+  // Always include the rank span (even for pool rows, hidden via CSS) so that a
+  // card dragged from the pool into the ranking can have its number filled in by
+  // renumberRanked() without needing a full node rebuild.
+  const rank = document.createElement("span");
+  rank.className = "rank";
+  rank.textContent = (rankLabel !== null ? rankLabel + "." : "");
+  row.appendChild(rank);
+
+  const label = document.createElement("span");
+  label.textContent = item.name;
+  row.appendChild(label);
+
+  if (item.image) {
+    row.addEventListener("mouseenter", () => showPreview(row, item.image));
+    row.addEventListener("mouseleave", hidePreview);
+  }
+  return row;
+}
+
+function buildList(el, items, withRank) {
+  hidePreview();
+  const scroll = el.scrollTop;
+  el.innerHTML = "";
+  items.forEach((item, idx) => el.appendChild(makeRow(item, withRank ? idx + 1 : null)));
+  el.scrollTop = scroll;
+}
+
+function attachSortable(el, direction) {
+  return new Sortable(el, {
+    group: { name: "cards", pull: true, put: true },
+    animation: 150,
+    ghostClass: "sortable-ghost",
+    chosenClass: "sortable-chosen",
+    emptyInsertThreshold: 30,
+    direction: direction,
+    onStart: function () {
+      isDragging = true;
+      hidePreview();
+    },
+    onEnd: afterDrop,
+  });
+}
+
+function render(args) {
+  const poolEl = document.getElementById("pool");
+  const rankedEl = document.getElementById("ranked");
+  const newPoolIds = (args.pool || []).map((i) => i.id);
+  const newRankedIds = (args.ranked || []).map((i) => i.id);
+
+  if (JSON.stringify(newPoolIds) !== JSON.stringify(lastPoolIds)) {
+    buildList(poolEl, args.pool || [], false);
+    if (poolSortable) poolSortable.destroy();
+    poolSortable = attachSortable(poolEl, "horizontal");
+    lastPoolIds = newPoolIds;
+  }
+
+  if (JSON.stringify(newRankedIds) !== JSON.stringify(lastRankedIds)) {
+    buildList(rankedEl, args.ranked || [], true);
+    if (rankedSortable) rankedSortable.destroy();
+    rankedSortable = attachSortable(rankedEl, "vertical");
+    lastRankedIds = newRankedIds;
+  }
+
+  setFrameHeight();
+}
+
+window.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "streamlit:render") return;
+  const theme = data.theme;
+  if (theme) {
+    document.documentElement.style.setProperty("--row-bg", theme.secondaryBackgroundColor || "#262730");
+    document.documentElement.style.setProperty("--row-fg", theme.textColor || "#fafafa");
+  }
+  render(data.args || {});
+});
+
+postToStreamlit({ type: "streamlit:componentReady", apiVersion: 1 });
+setFrameHeight();
+</script>
+</body>
+</html>
